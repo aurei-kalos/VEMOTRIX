@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -21,14 +24,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aureiq.vemotrix.audio.OfflineTtsEngine
 import com.aureiq.vemotrix.engine.*
-import com.aureiq.vemotrix.export.ExportResolution
-import com.aureiq.vemotrix.export.VideoExportEngine
 import com.aureiq.vemotrix.hardware.SensorAndHapticManager
 import com.aureiq.vemotrix.registry.ProceduralAssetRegistry
 import com.aureiq.vemotrix.ui.theme.*
@@ -41,6 +43,8 @@ fun EditorStudioScreen(
     isAdminUnlocked: Boolean,
     onAutoSaveProject: (VmxProject) -> Unit,
     onExportOfficialVmx: (VmxProject) -> Unit,
+    onOpenExportStudio: (VmxProject) -> Unit,
+    onOpenThumbnailStudio: (VmxProject, Long) -> Unit,
     onBackToHome: () -> Unit
 ) {
     val context = LocalContext.current
@@ -49,20 +53,31 @@ fun EditorStudioScreen(
     var playbackMs by remember { mutableLongStateOf(0L) }
     var isMuted by remember { mutableStateOf(false) }
     var showSafeZone by remember { mutableStateOf(false) }
-    var activeToolTab by remember { mutableIntStateOf(0) } // 0=Clips/PiP, 1=Motions, 2=Filters, 3=Text/TTS
+    var xrayMode by remember { mutableStateOf(false) }
+
+    // 0=Clips, 1=PiP, 2=Motions(1000+), 3=BoneRig, 4=3DKeyframes, 5=TextPro, 6=Filters/Adjust, 7=Doodle/Stock, 8=Audio/BeatDNA
+    var activeToolTab by remember { mutableIntStateOf(0) }
     var selectedClipId by remember { mutableStateOf<String?>(project.mainTrackClips.firstOrNull()?.clipId) }
-    var showExportDialog by remember { mutableStateOf(false) }
+    var selectedTextId by remember { mutableStateOf<String?>(project.textLayers.firstOrNull()?.textId) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
+    // Doodle Brush State
+    var doodleColorHex by remember { mutableLongStateOf(0xFFFF2A85) }
+    var doodleBrush by remember { mutableStateOf("NEON_PLASMA") }
+
     val ttsEngine = remember { OfflineTtsEngine(context) }
-    val exportEngine = remember { VideoExportEngine(context) }
     val hapticManager = remember { SensorAndHapticManager(context) }
 
     DisposableEffect(Unit) {
         onDispose { ttsEngine.shutdown() }
     }
 
-    // Main Media Picker (Videos & Photos)
+    fun updateProject(updated: VmxProject) {
+        project = updated
+        onAutoSaveProject(updated)
+    }
+
+    // 1. Main Media Picker (Videos & Photos)
     val mainMediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
@@ -70,7 +85,7 @@ fun EditorStudioScreen(
             var cursorMs = project.mainTrackClips.maxOfOrNull { it.endMs } ?: 0L
             val addedClips = uris.map { uri ->
                 val clipStart = cursorMs
-                val clipEnd = cursorMs + 3000L
+                val clipEnd = cursorMs + 4000L
                 cursorMs = clipEnd
                 VmxMediaClip(
                     clipId = "clip_${UUID.randomUUID().toString().take(6)}",
@@ -83,14 +98,13 @@ fun EditorStudioScreen(
                 durationMs = maxOf(project.durationMs, cursorMs),
                 mainTrackClips = project.mainTrackClips + addedClips
             )
-            project = updated
+            updateProject(updated)
             selectedClipId = addedClips.first().clipId
-            onAutoSaveProject(updated)
             statusBanner = "Added ${addedClips.size} clip(s) to timeline!"
         }
     }
 
-    // PiP Overlay Picker
+    // 2. PiP Overlay Picker
     val pipMediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -99,17 +113,31 @@ fun EditorStudioScreen(
                 clipId = "pip_${UUID.randomUUID().toString().take(6)}",
                 mediaUri = uri.toString(),
                 startMs = playbackMs,
-                endMs = minOf(project.durationMs, playbackMs + 3000L),
+                endMs = minOf(project.durationMs, playbackMs + 4000L),
                 scale = 0.45f
             )
-            val updated = project.copy(pipLayers = project.pipLayers + newPip)
-            project = updated
-            selectedClipId = newPip.clipId
-            onAutoSaveProject(updated)
+            updateProject(project.copy(pipLayers = project.pipLayers + newPip))
             statusBanner = "PiP Overlay Layer added!"
         }
     }
-    // 60fps Playback & Tactile Haptic Beat Loop
+
+    // 3. Custom Song Picker + Beat-DNA Auto-Sync
+    val customAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val synced = BeatDnaSyncEngine.syncProjectToCustomSong(
+                context = context,
+                project = project,
+                songUri = uri,
+                songName = uri.lastPathSegment ?: "Imported Song"
+            )
+            updateProject(synced)
+            statusBanner = "Beat-DNA Synced to your song (${synced.audio.bpm} BPM)!"
+        }
+    }
+
+    // 60fps Playback & Haptic Beat Loop
     LaunchedEffect(isPlaying, project.durationMs) {
         var lastTickBeat = -1L
         while (isPlaying) {
@@ -124,14 +152,16 @@ fun EditorStudioScreen(
     }
 
     val frameState = GhostBeatEngine.evaluateAtTimestamp(project, playbackMs, isMuted)
+    val selectedClip = project.mainTrackClips.find { it.clipId == selectedClipId }
+        ?: project.mainTrackClips.firstOrNull()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BackgroundPitch)
-            .padding(12.dp)
+            .padding(10.dp)
     ) {
-        // 1. Top Studio Toolbar
+        // 1. Top Studio Header Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -144,203 +174,194 @@ fun EditorStudioScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = PrimaryText)
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(project.title, color = PrimaryText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text("${project.aspectRatio} • ${project.fps}fps", color = MutedText, fontSize = 11.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                Text(project.title, color = PrimaryText, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                Text("${project.aspectRatio} • ${project.fps}fps", color = MutedText, fontSize = 10.sp)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onOpenThumbnailStudio(project, playbackMs) }) {
+                    Icon(Icons.Default.Image, contentDescription = "Thumbnail Studio", tint = GlowHighlight)
+                }
+                IconButton(onClick = { xrayMode = !xrayMode }) {
+                    Icon(
+                        Icons.Default.Compare,
+                        contentDescription = "X-Ray Split",
+                        tint = if (xrayMode) AccentNeonMagenta else MutedText
+                    )
+                }
                 if (isAdminUnlocked) {
                     OutlinedButton(
                         onClick = {
                             onExportOfficialVmx(project.copy(isOfficialTemplate = true))
-                            statusBanner = "Saved as Official .vmx Template!"
+                            statusBanner = "Official .vmx Template Saved!"
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                     ) {
-                        Text(".VMX", color = AccentNeonMagenta, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(".VMX", color = AccentNeonMagenta, fontSize = 10.sp, fontWeight = FontWeight.Black)
                     }
                 }
                 Button(
-                    onClick = { showExportDialog = true },
+                    onClick = {
+                        isPlaying = false
+                        onAutoSaveProject(project)
+                        onOpenExportStudio(project)
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentNeonMagenta),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text("Export", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Export", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
         }
 
         statusBanner?.let { msg ->
-            Text(
-                text = msg,
-                color = SuccessNeon,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            Text(text = msg, color = SuccessNeon, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
         }
 
-        // 2. Live Preview Stage (with Ghost Beat Pulse & Safe-Zone Overlay)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(210.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(SurfaceDark)
-                .border(
-                    width = (1 + frameState.beatPulseIntensity * 3).dp,
-                    color = AccentNeonMagenta.copy(alpha = 0.35f + frameState.beatPulseIntensity * 0.65f),
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .padding(12.dp)
+        // 2. Real Live Video, Photo, 3D/2D Motion, Bone Rig & Doodle Stage
+        VideoStagePreview(
+            project = project,
+            playbackMs = playbackMs,
+            isPlaying = isPlaying,
+            isMuted = isMuted,
+            showSafeZone = showSafeZone,
+            xrayMode = xrayMode,
+            isDoodleDrawActive = (activeToolTab == 7),
+            activeDoodleColorHex = doodleColorHex,
+            activeDoodleBrush = doodleBrush,
+            activeDoodleWidth = 8f,
+            beatPulseIntensity = frameState.beatPulseIntensity,
+        // 4. Scrollable 9-Tool Studio Bar
+        val toolTabs = listOf(
+            "Clips",
+            "PiP",
+            "Motions (1000+)",
+            "Bone Rig",
+            "3D Keyframes",
+            "Text Pro",
+            "Filters & Adjust",
+            "Doodle & Stock",
+            "Audio & Sync"
+        )
+        ScrollableTabRow(
+            selectedTabIndex = activeToolTab,
+            containerColor = SurfaceDark,
+            contentColor = GlowHighlight,
+            edgePadding = 4.dp
         ) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = if (isMuted) "REVERSE-BEAT GHOST MODE" else "VEMOTRIX 60FPS STAGE",
-                    color = if (isMuted) AccentNeonMagenta else GlowHighlight,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+            toolTabs.forEachIndexed { idx, label ->
+                Tab(
+                    selected = activeToolTab == idx,
+                    onClick = { activeToolTab = idx },
+                    text = { Text(label, fontSize = 11.sp, fontWeight = if (activeToolTab == idx) FontWeight.Bold else FontWeight.Normal) }
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = frameState.activeMainClip?.let { "Active Clip: ${it.clipId}" } ?: "Tap '+ Add Clips' below to begin",
-                    color = PrimaryText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "PiPs Active: ${frameState.activePipLayers.size} • Texts: ${frameState.activeTextLayers.size}",
-                    color = MutedText,
-                    fontSize = 12.sp
-                )
-                frameState.activeTextLayers.firstOrNull()?.let { activeTxt ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(activeTxt.content, color = SuccessNeon, fontWeight = FontWeight.Black, fontSize = 16.sp)
-                }
-            }
-
-            if (showSafeZone) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp)
-                        .background(ElevatedCard.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
-                        .padding(6.dp)
-                ) {
-                    Text("TikTok/Reels\nUI Safe Zone", color = AccentNeonMagenta, fontSize = 10.sp)
-                }
             }
         }
 
         Spacer(Modifier.height(8.dp))
 
-        // 3. Transport & Ghost Mode Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = { isPlaying = !isPlaying }) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "Play/Pause",
-                    tint = GlowHighlight
-                )
-            }
-            Text(
-                text = "${playbackMs / 1000.0}s / ${project.durationMs / 1000.0}s",
-                color = PrimaryText,
-                fontSize = 12.sp
-            )
-            Row {
-                IconButton(onClick = { isMuted = !isMuted }) {
-                    Icon(
-                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Ghost Mute",
-                        tint = if (isMuted) AccentNeonMagenta else PrimaryText
-                    )
-                }
-                IconButton(onClick = { showSafeZone = !showSafeZone }) {
-                    Icon(
-                        imageVector = Icons.Default.GridOn,
-                        contentDescription = "Safe Zone",
-                        tint = if (showSafeZone) GlowHighlight else MutedText
-                    )
-                }
-            }
-        }
-        // 4. Studio Tool Tabs
-        TabRow(
-            selectedTabIndex = activeToolTab,
-            containerColor = SurfaceDark,
-            contentColor = GlowHighlight
-        ) {
-            Tab(selected = activeToolTab == 0, onClick = { activeToolTab = 0 }, text = { Text("Clips", fontSize = 12.sp) })
-            Tab(selected = activeToolTab == 1, onClick = { activeToolTab = 1 }, text = { Text("Motions", fontSize = 12.sp) })
-            Tab(selected = activeToolTab == 2, onClick = { activeToolTab = 2 }, text = { Text("Filters", fontSize = 12.sp) })
-            Tab(selected = activeToolTab == 3, onClick = { activeToolTab = 3 }, text = { Text("Text/TTS", fontSize = 12.sp) })
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // 5. Tool Panel Content
+        // 5. Active Tool Panel
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(SurfaceDark)
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
             when (activeToolTab) {
+                // TAB 0: CLIPS (Add, Duplicate, Speed, Delete)
                 0 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Button(
                                 onClick = { mainMediaPicker.launch(arrayOf("video/*", "image/*")) },
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryElectricViolet)
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryElectricViolet),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null)
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Add Clips")
+                                Text("Add Clips", fontSize = 12.sp)
                             }
-                            OutlinedButton(
-                                onClick = { pipMediaPicker.launch(arrayOf("video/*", "image/*")) }
-                            ) {
-                                Text("+ PiP Layer", color = GlowHighlight)
+                            if (selectedClip != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val start = project.mainTrackClips.maxOfOrNull { it.endMs } ?: 0L
+                                        val dur = maxOf(1000L, selectedClip.endMs - selectedClip.startMs)
+                                        val clone = selectedClip.copy(
+                                            clipId = "clip_${UUID.randomUUID().toString().take(6)}",
+                                            startMs = start,
+                                            endMs = start + dur
+                                        )
+                                        updateProject(
+                                            project.copy(
+                                                durationMs = maxOf(project.durationMs, start + dur),
+                                                mainTrackClips = project.mainTrackClips + clone
+                                            )
+                                        )
+                                        statusBanner = "Duplicated clip!"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Duplicate", color = GlowHighlight, fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val filtered = project.mainTrackClips.filterNot { it.clipId == selectedClip.clipId }
+                                        updateProject(project.copy(mainTrackClips = filtered))
+                                        selectedClipId = filtered.firstOrNull()?.clipId
+                                        statusBanner = "Clip deleted"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Delete", color = AccentNeonMagenta, fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        if (selectedClip != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Speed:", color = MutedText, fontSize = 11.sp)
+                                listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { spd ->
+                                    FilterChip(
+                                        selected = selectedClip.playbackSpeed == spd,
+                                        onClick = {
+                                            val updated = project.mainTrackClips.map {
+                                                if (it.clipId == selectedClip.clipId) it.copy(playbackSpeed = spd) else it
+                                            }
+                                            updateProject(project.copy(mainTrackClips = updated))
+                                            statusBanner = "Speed set to ${spd}x"
+                                        },
+                                        label = { Text("${spd}x", fontSize = 10.sp) }
+                                    )
+                                }
                             }
                         }
 
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(project.mainTrackClips, key = { it.clipId }) { clip ->
-                                val isSelected = clip.clipId == selectedClipId
+                                val isSel = clip.clipId == selectedClip?.clipId
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSelected) ElevatedCard else BackgroundPitch)
-                                        .border(
-                                            width = if (isSelected) 1.dp else 0.dp,
-                                            color = AccentNeonMagenta,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
+                                        .background(if (isSel) ElevatedCard else BackgroundPitch)
+                                        .border(if (isSel) 1.dp else 0.dp, AccentNeonMagenta, RoundedCornerShape(10.dp))
                                         .clickable { selectedClipId = clip.clipId }
-                                        .padding(10.dp),
+                                        .padding(8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${clip.clipId} (${clip.startMs}ms - ${clip.endMs}ms)",
+                                        text = "${clip.clipId} • ${(clip.endMs - clip.startMs) / 1000.0}s",
                                         color = PrimaryText,
-                                        fontSize = 13.sp
+                                        fontSize = 12.sp
                                     )
                                     Text(
-                                        text = "${clip.filterStack.size} FX",
+                                        text = "${clip.motionIn?.presetId ?: "No Motion"} • ${clip.filterStack.size} FX",
                                         color = GlowHighlight,
-                                        fontSize = 12.sp
+                                        fontSize = 10.sp
                                     )
                                 }
                             }
@@ -348,169 +369,207 @@ fun EditorStudioScreen(
                     }
                 }
 
+                // TAB 1: PICTURE-IN-PICTURE (PiP)
                 1 -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("500+ Procedural Motions (Tap to apply to selected clip)", color = MutedText, fontSize = 12.sp)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(ProceduralAssetRegistry.allMotions.take(40)) { motion ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        val updatedClips = project.mainTrackClips.map { clip ->
-                                            if (clip.clipId == selectedClipId) {
-                                                clip.copy(
-                                                    motionIn = VmxMotionTrigger(
-                                                        presetId = motion.id,
-                                                        durationMs = motion.defaultDurationMs,
-                                                        easing = "EASE_OUT"
-                                                    )
-                                                )
-                                            } else clip
-                                        }
-                                        project = project.copy(mainTrackClips = updatedClips)
-                                        onAutoSaveProject(project)
-                                        statusBanner = "Applied ${motion.name}!"
-                                    },
-                                    label = { Text(motion.name, fontSize = 12.sp) }
-                                )
+                        Button(
+                            onClick = { pipMediaPicker.launch(arrayOf("video/*", "image/*")) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryElectricViolet)
+                        ) {
+                            Icon(Icons.Default.PictureInPictureAlt, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Overlay Photo / Video (PiP)")
+                        }
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(project.pipLayers, key = { it.clipId }) { pip ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ElevatedCard)
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("PiP Layer: ${pip.clipId}", color = PrimaryText, fontSize = 12.sp)
+                                    IconButton(onClick = {
+                                        updateProject(project.copy(pipLayers = project.pipLayers.filterNot { it.clipId == pip.clipId }))
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove PiP", tint = AccentNeonMagenta)
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
+                // TAB 2: 3,000+ LIVE MOTIONS (1,000 In + 1,000 Out + 500 Loop + 500 Transitions)
                 2 -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("10,000+ Stackable LUTs & Shaders", color = MutedText, fontSize = 12.sp)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items((0 until 40).toList()) { idx ->
-                                val preset = ProceduralAssetRegistry.getFilterByIndex(idx * 200)
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        val updatedClips = project.mainTrackClips.map { clip ->
-                                            if (clip.clipId == selectedClipId) {
-                                                clip.copy(
-                                                    filterStack = clip.filterStack + VmxFilterItem(
-                                                        type = preset.category,
-                                                        presetId = preset.id,
-                                                        intensity = 0.85f
-                                                    )
-                                                )
-                                            } else clip
-                                        }
-                                        project = project.copy(mainTrackClips = updatedClips)
-                                        onAutoSaveProject(project)
-                                        statusBanner = "Stacked ${preset.name}!"
-                                    },
-                                    label = { Text(preset.name, fontSize = 12.sp) }
-                                )
-                            }
-                        }
+                    var motionCat by remember { mutableStateOf("IN") }
+                    val filteredMotions = remember(motionCat) {
+                        ProceduralAssetRegistry.allMotions.filter { it.category == motionCat }
                     }
-                }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // TAB 5: TEXT PRO STUDIO (Edit Text, 500 Fonts, 220 Colors, Borders, 1000+ Animations & Offline TTS)
+                5 -> {
+                    val activeText = project.textLayers.find { it.textId == selectedTextId }
+                        ?: project.textLayers.firstOrNull()
+                    var textInput by remember(activeText?.textId) {
+                        mutableStateOf(activeText?.content ?: "VEMOTRIX")
+                    }
 
-                3 -> {
-                    var textInput by remember { mutableStateOf("VEMOTRIX") }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = textInput,
-                            onValueChange = { textInput = it },
-                            label = { Text("Overlay Text / Offline TTS Script") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = textInput,
+                                onValueChange = { newVal ->
+                                    textInput = newVal
+                                    if (activeText != null) {
+                                        val updated = project.textLayers.map {
+                                            if (it.textId == activeText.textId) it.copy(content = newVal) else it
+                                        }
+                                        updateProject(project.copy(textLayers = updated))
+                                    }
+                                },
+                                label = { Text("Edit Text / TTS Script", fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
                             Button(
                                 onClick = {
-                                    if (textInput.isNotBlank()) {
-                                        val newLayer = VmxTextLayer(
-                                            textId = "txt_${UUID.randomUUID().toString().take(6)}",
-                                            content = textInput,
-                                            startMs = playbackMs,
-                                            endMs = minOf(project.durationMs, playbackMs + 3000L)
-                                        )
-                                        project = project.copy(textLayers = project.textLayers + newLayer)
-                                        onAutoSaveProject(project)
-                                        statusBanner = "Added Text Layer!"
-                                    }
+                                    val newLayer = VmxTextLayer(
+                                        textId = "txt_${UUID.randomUUID().toString().take(6)}",
+                                        content = textInput.ifBlank { "VEMOTRIX" },
+                                        startMs = playbackMs,
+                                        endMs = minOf(project.durationMs, playbackMs + 4000L)
+                                    )
+                                    updateProject(project.copy(textLayers = project.textLayers + newLayer))
+                                    selectedTextId = newLayer.textId
+                                    statusBanner = "Added Styled Text!"
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryElectricViolet)
                             ) {
-                                Text("Add Text")
+                                Text("+ Add", fontSize = 11.sp)
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    ttsEngine.previewSpeech(textInput)
-                                    statusBanner = "Speaking offline TTS..."
+                        }
+
+                        // 500 Fonts Selector
+                        Text("Fonts (500 Studio Styles)", color = MutedText, fontSize = 10.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ProceduralAssetRegistry.allFonts500.take(40)) { font ->
+                                FilterChip(
+                                    selected = activeText?.fontId == font.id,
+                                    onClick = {
+                                        val target = activeText ?: return@FilterChip
+                                        val updated = project.textLayers.map {
+                                            if (it.textId == target.textId) it.copy(fontId = font.id, fontName = font.name) else it
+                                        }
+                                        updateProject(project.copy(textLayers = updated))
+                                        statusBanner = "Font: ${font.name}"
+                                    },
+                                    label = { Text(font.name, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+
+                        // 220 Curated Colors Selector
+                        Text("Text Color (220+ Neon & Solid)", color = MutedText, fontSize = 10.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ProceduralAssetRegistry.curatedColors220.take(36)) { hex ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .border(1.dp, Color.White, CircleShape)
+                                        .clickable {
+                                            val target = activeText ?: return@clickable
+                                            val updated = project.textLayers.map {
+                                                if (it.textId == target.textId) it.copy(colorHex = hex) else it
+                                            }
+                                            updateProject(project.copy(textLayers = updated))
+                                        }
+                                )
+                            }
+                        }
+
+                        // Text Border, Box & Offline TTS Row
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                val target = activeText ?: return@OutlinedButton
+                                val nextStroke = if (target.strokeWidth > 0f) 0f else 2.5f
+                                val updated = project.textLayers.map {
+                                    if (it.textId == target.textId) it.copy(strokeWidth = nextStroke) else it
                                 }
-                            ) {
-                                Text("Preview TTS", color = GlowHighlight)
+                                updateProject(project.copy(textLayers = updated))
+                                statusBanner = "Toggled Text Border"
+                            }) {
+                                Text("Border", color = GlowHighlight, fontSize = 11.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                ttsEngine.previewSpeech(textInput)
+                                statusBanner = "Speaking Offline TTS..."
+                            }) {
+                                Text("Speak TTS", color = AccentNeonMagenta, fontSize = 11.sp)
+                            }
+                            if (activeText != null) {
+                                OutlinedButton(onClick = {
+                                    updateProject(project.copy(textLayers = project.textLayers.filterNot { it.textId == activeText.textId }))
+                                    selectedTextId = null
+                                }) {
+                                    Text("Delete", color = MutedText, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-    // 6. Watermark-Free MP4 Export Dialog
-    if (showExportDialog) {
-        var selectedRes by remember { mutableStateOf(ExportResolution.FHD_1080P) }
-        var isExporting by remember { mutableStateOf(false) }
 
-        AlertDialog(
-            onDismissRequest = { if (!isExporting) showExportDialog = false },
-            containerColor = ElevatedCard,
-            title = { Text("Export Watermark-Free MP4", color = PrimaryText, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportResolution.entries.forEach { res ->
-                        FilterChip(
-                            selected = selectedRes == res,
-                            onClick = { selectedRes = res },
-                            label = { Text(res.label) }
-                        )
-                    }
-                    if (isExporting) {
-                        Text("Rendering 100% offline to Movies/VEMOTRIX...", color = GlowHighlight, fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isExporting,
-                    onClick = {
-                        val uris = project.mainTrackClips.mapNotNull {
-                            it.mediaUri.takeIf { u -> u.isNotBlank() }?.let { raw -> Uri.parse(raw) }
-                        }
-                        isExporting = true
-                        exportEngine.exportVideoMp4(
-                            clipUris = uris,
-                            resolution = selectedRes,
-                            onSuccess = { file ->
-                                isExporting = false
-                                showExportDialog = false
-                                statusBanner = "Exported: ${file.name}"
-                            },
-                            onError = { err ->
-                                isExporting = false
-                                showExportDialog = false
-                                statusBanner = err
+                // TAB 6: 10,000+ FILTERS, MANUAL ADJUST SLIDERS & BORDERS
+                6 -> {
+                    val adj = selectedClip?.colorAdjust ?: VmxColorAdjust()
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("10,000+ Stackable LUTs & Shaders", color = MutedText, fontSize = 10.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items((0 until 40).toList()) { idx ->
+                                val preset = ProceduralAssetRegistry.getFilterByIndex(idx * 250)
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        val target = selectedClip ?: return@FilterChip
+                                        val updated = project.mainTrackClips.map {
+                                            if (it.clipId == target.clipId) {
+                                                it.copy(filterStack = it.filterStack + VmxFilterItem(preset.category, preset.id, 0.85f))
+                                            } else it
+                                        }
+                                        updateProject(project.copy(mainTrackClips = updated))
+                                        statusBanner = "Applied ${preset.name}"
+                                    },
+                                    label = { Text(preset.name, fontSize = 10.sp) }
+                                )
                             }
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentNeonMagenta)
-                ) {
-                    Text(if (isExporting) "Rendering..." else "Render MP4")
-                }
-            },
-            dismissButton = {
-                if (!isExporting) {
-                    TextButton(onClick = { showExportDialog = false }) {
-                        Text("Cancel", color = MutedText)
-                    }
-                }
-            }
-        )
-    }
-}
+                        }
 
+                        if (selectedClip != null) {
+                            Text("Brightness: ${String.format("%.2f", adj.brightness)}", color = PrimaryText, fontSize = 10.sp)
+                            Slider(
+                                value = adj.brightness,
+                                onValueChange = { v ->
+                                    val updated = project.mainTrackClips.map {
+                                        if (it.clipId == selectedClip.clipId) it.copy(colorAdjust = adj.copy(brightness = v)) else it
+                                    }
+                                    updateProject(project.copy(mainTrackClips = updated))
+                                },
+                                valueRange = -0.4f..0.4f,
+                                modifier = Modifier.height(22.dp)
+                            )
+
+                            Text("Contrast: ${String.format("%.2f", adj.contrast)}", color = PrimaryText, fontSize = 10.sp)
+                            Slider(
+                                value = adj.contrast,
+                                onValueChange = { v ->
