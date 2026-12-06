@@ -226,3 +226,81 @@ object BeatDnaSyncEngine {
                 customAudioName = songName,
                 syncMotionsToCustomSong = true,
                 bpm = estimatedBpm,
+                beatMarkersMs = detectedBeats.ifEmpty { generateEvenBeats(finalDuration, estimatedBpm) }
+            )
+        )
+    }
+
+    private fun detectSongBeatsMs(context: Context, uri: Uri): List<Long> {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            var audioTrackIndex = -1
+            var durationUs = 0L
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                        durationUs = format.getLong(MediaFormat.KEY_DURATION)
+                    }
+                    break
+                }
+            }
+            if (audioTrackIndex == -1) return generateEvenBeats(12000L, 128)
+            extractor.selectTrack(audioTrackIndex)
+
+            val peaks = mutableListOf(0L)
+            val buffer = java.nio.ByteBuffer.allocate(8192)
+            var lastBeatMs = 0L
+
+            while (true) {
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                val timeMs = extractor.sampleTime / 1000L
+                if (timeMs - lastBeatMs >= 380L) {
+                    var energy = 0L
+                    for (b in 0 until minOf(sampleSize, 512)) {
+                        energy += abs(buffer.get(b).toInt())
+                    }
+                    if (energy > 14_000L || timeMs - lastBeatMs >= 650L) {
+                        peaks.add(timeMs)
+                        lastBeatMs = timeMs
+                    }
+                }
+                if (timeMs > 60_000L) break
+                extractor.advance()
+            }
+            if (peaks.size < 4) generateEvenBeats((durationUs / 1000L).coerceIn(4000L, 30000L), 128) else peaks
+        } catch (_: Exception) {
+            generateEvenBeats(12000L, 128)
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun generateEvenBeats(durationMs: Long, bpm: Int): List<Long> {
+        val stepMs = (60_000L / maxOf(60, bpm)).coerceAtLeast(300L)
+        val list = mutableListOf<Long>()
+        var t = 0L
+        while (t <= durationMs) {
+            list.add(t)
+            t += stepMs
+        }
+        return list
+    }
+
+    private fun applyEasing(t: Float, easing: String): Float {
+        return when (easing.uppercase()) {
+            "EASE_IN" -> t * t
+            "EASE_OUT" -> 1f - (1f - t) * (1f - t)
+            "EASE_IN_OUT" -> if (t < 0.5f) 2f * t * t else 1f - (-2f * t + 2f).pow(2) / 2f
+            "BOUNCE" -> abs(sin(t * PI.toFloat() * 2.5f)) * (1f - t) + t
+            "ELASTIC" -> sin(t * PI.toFloat() * 3f) * (1f - t) * 0.3f + t
+            else -> t
+        }
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+}
