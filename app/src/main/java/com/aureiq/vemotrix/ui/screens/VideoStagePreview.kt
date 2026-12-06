@@ -212,10 +212,10 @@ fun VideoStagePreview(
             val topFilter = activeClip?.filterStack?.lastOrNull()
             if (topFilter != null) {
                 val tintColor = when {
-                    topFilter.id.contains("vhs") -> Color(0x33FF2A85)
-                    topFilter.id.contains("chromatic") -> Color(0x3300F5D4)
-                    topFilter.id.contains("neon") -> Color(0x339D4EDD)
-                    topFilter.id.contains("combo") -> Color(0x2EFF6D00)
+                    topFilter.presetId.contains("vhs") -> Color(0x33FF2A85)
+                    topFilter.presetId.contains("chromatic") -> Color(0x3300F5D4)
+                    topFilter.presetId.contains("neon") -> Color(0x339D4EDD)
+                    topFilter.presetId.contains("combo") -> Color(0x2EFF6D00)
                     else -> Color(0x22E0AAFF)
                 }
                 Box(modifier = Modifier.fillMaxSize().background(tintColor))
@@ -461,3 +461,108 @@ private fun StockBackdropCanvas(
                 }
             }
             "STARFIELD" -> {
+                for (i in 0 until 32) {
+                    val sx = ((i * 73 + phase * size.width) % size.width)
+                    val sy = ((i * 137) % size.height.toInt()).toFloat()
+                    drawCircle(primaryColor.copy(alpha = 0.8f), radius = (i % 3 + 2).toFloat(), center = Offset(sx, sy))
+                }
+            }
+            else -> {
+                val radius = (size.minDimension * 0.35f) * (0.85f + 0.15f * sin(phase * 2f * PI.toFloat()))
+                drawCircle(primaryColor.copy(alpha = 0.35f), radius = radius, center = center, style = Stroke(width = 6f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoneRigCanvas(rig: VmxBoneRigLayer, playbackMs: Long) {
+    val phase = (playbackMs % 1200L) / 1200f * (2f * PI.toFloat())
+    val wave = sin(phase)
+    val cosWave = cos(phase)
+
+    var hipBounceY = 0f
+    var leftArm = rig.leftArmAngle
+    var rightArm = rig.rightArmAngle
+    var leftForearm = rig.leftForearmAngle
+    var rightForearm = rig.rightForearmAngle
+    var leftLeg = rig.leftLegAngle
+    var rightLeg = rig.rightLegAngle
+    var headTilt = rig.headAngle
+
+    when (rig.presetCycle) {
+        "WAVE_HELLO" -> {
+            rightArm = -135f + wave * 25f
+            rightForearm = -30f + cosWave * 35f
+        }
+        "WALK_CYCLE" -> {
+            hipBounceY = kotlin.math.abs(wave) * 10f
+            leftLeg = wave * 32f
+            rightLeg = -wave * 32f
+            leftArm = -wave * 24f
+            rightArm = wave * 24f
+        }
+        "DANCE_BOUNCE" -> {
+            hipBounceY = wave * 16f
+            leftArm = -45f + wave * 35f
+            rightArm = 45f - wave * 35f
+            leftForearm = -40f * cosWave
+            rightForearm = 40f * cosWave
+            headTilt = wave * 12f
+        }
+        "HEAD_NOD" -> {
+            headTilt = wave * 22f
+        }
+        "KICK_FLIP" -> {
+            rightLeg = 75f + wave * 30f
+            leftArm = -60f
+            rightArm = 60f
+        }
+        else -> {
+            hipBounceY = wave * 5f
+            leftArm = rig.leftArmAngle + wave * 6f
+            rightArm = rig.rightArmAngle - wave * 6f
+        }
+    }
+
+    val boneColor = Color(rig.neonColorHex)
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val hip = Offset(size.width * rig.rootX, size.height * rig.rootY + hipBounceY)
+        val torsoLen = 78f * rig.scale
+        val neck = Offset(hip.x, hip.y - torsoLen)
+        val headRad = Math.toRadians((headTilt - 90f).toDouble())
+        val headCenter = Offset(
+            neck.x + (cos(headRad) * 28f * rig.scale).toFloat(),
+            neck.y + (sin(headRad) * 28f * rig.scale).toFloat()
+        )
+
+        drawLine(boneColor, hip, neck, strokeWidth = 7f, cap = StrokeCap.Round)
+        drawCircle(boneColor, radius = 20f * rig.scale, center = headCenter, style = Stroke(width = 5f))
+
+        fun drawLimb(origin: Offset, upperDeg: Float, lowerDeg: Float, len: Float) {
+            val r1 = Math.toRadians((upperDeg + 90f).toDouble())
+            val joint = Offset(origin.x + (cos(r1) * len).toFloat(), origin.y + (sin(r1) * len).toFloat())
+            val r2 = Math.toRadians((upperDeg + lowerDeg + 90f).toDouble())
+            val tip = Offset(joint.x + (cos(r2) * len * 0.9f).toFloat(), joint.y + (sin(r2) * len * 0.9f).toFloat())
+            drawLine(boneColor, origin, joint, strokeWidth = 6f, cap = StrokeCap.Round)
+            drawLine(boneColor.copy(alpha = 0.85f), joint, tip, strokeWidth = 5f, cap = StrokeCap.Round)
+            drawCircle(Color.White, radius = 5f, center = joint)
+            drawCircle(AccentNeonMagenta, radius = 5f, center = tip)
+        }
+
+        drawLimb(neck, leftArm, leftForearm, 46f * rig.scale)
+        drawLimb(neck, rightArm, rightForearm, 46f * rig.scale)
+        drawLimb(hip, leftLeg, 12f, 54f * rig.scale)
+        drawLimb(hip, rightLeg, -12f, 54f * rig.scale)
+        drawCircle(AccentNeonMagenta, radius = 7f, center = hip)
+    }
+}
+
+private fun loadScaledBitmap(context: Context, uri: Uri): Bitmap? {
+    return runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }.getOrNull()
+}
