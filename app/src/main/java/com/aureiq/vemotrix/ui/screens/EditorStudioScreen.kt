@@ -452,4 +452,65 @@ fun EditorStudioScreen(
             }
         }
     }
+    // 6. Watermark-Free MP4 Export Dialog
+    if (showExportDialog) {
+        var selectedRes by remember { mutableStateOf(ExportResolution.FHD_1080P) }
+        var isExporting by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isExporting) showExportDialog = false },
+            containerColor = ElevatedCard,
+            title = { Text("Export Watermark-Free MP4", color = PrimaryText, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportResolution.entries.forEach { res ->
+                        FilterChip(
+                            selected = selectedRes == res,
+                            onClick = { selectedRes = res },
+                            label = { Text(res.label) }
+                        )
+                    }
+                    if (isExporting) {
+                        Text("Rendering 100% offline to Movies/VEMOTRIX...", color = GlowHighlight, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isExporting,
+                    onClick = {
+                        val uris = project.mainTrackClips.mapNotNull {
+                            it.mediaUri.takeIf { u -> u.isNotBlank() }?.let { raw -> Uri.parse(raw) }
+                        }
+                        isExporting = true
+                        exportEngine.exportVideoMp4(
+                            clipUris = uris,
+                            resolution = selectedRes,
+                            onSuccess = { file ->
+                                isExporting = false
+                                showExportDialog = false
+                                statusBanner = "Exported: ${file.name}"
+                            },
+                            onError = { err ->
+                                isExporting = false
+                                showExportDialog = false
+                                statusBanner = err
+                            }
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentNeonMagenta)
+                ) {
+                    Text(if (isExporting) "Rendering..." else "Render MP4")
+                }
+            },
+            dismissButton = {
+                if (!isExporting) {
+                    TextButton(onClick = { showExportDialog = false }) {
+                        Text("Cancel", color = MutedText)
+                    }
+                }
+            }
+        )
+    }
+}
 
