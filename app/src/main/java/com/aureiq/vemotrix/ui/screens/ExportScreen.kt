@@ -249,8 +249,100 @@ fun ExportScreen(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
             )
-
             exportedFile?.let { file ->
+                Text("Saved: ${file.absolutePath}", color = PrimaryText, fontSize = 11.sp)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SocialShareButton(
+                    label = "TikTok",
+                    color = Color(0xFFFF0050),
+                    enabled = exportedFile != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    exportedFile?.let { shareFileToApp(context, it, "com.zhiliaoapp.musically", "TikTok") }
+                }
+                SocialShareButton(
+                    label = "YouTube",
+                    color = Color(0xFFFF0000),
+                    enabled = exportedFile != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    exportedFile?.let { shareFileToApp(context, it, "com.google.android.youtube", "YouTube") }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SocialShareButton(
+                    label = "Instagram",
+                    color = Color(0xFFE1306C),
+                    enabled = exportedFile != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    exportedFile?.let { shareFileToApp(context, it, "com.instagram.android", "Instagram") }
+                }
+                SocialShareButton(
+                    label = "WhatsApp",
+                    color = Color(0xFF25D366),
+                    enabled = exportedFile != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    exportedFile?.let { shareFileToApp(context, it, "com.whatsapp", "WhatsApp") }
+                }
+            }
+
+            OutlinedButton(
+                enabled = exportedFile != null,
+                onClick = {
+                    exportedFile?.let { shareFileToApp(context, it, null, "Share Video") }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, tint = GlowHighlight)
+                Spacer(Modifier.width(8.dp))
+                Text("More Share Options / Save", color = PrimaryText)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SocialShareButton(
+    label: String,
+    color: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier.height(44.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = color),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
+}
+
+private fun shareFileToApp(context: Context, file: File, targetPackage: String?, appLabel: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val mime = if (file.extension.equals("m4a", ignoreCase = true)) "audio/*" else "video/mp4"
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (targetPackage != null) setPackage(targetPackage)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "Share via $appLabel"))
+    } catch (_: Exception) {
+        Toast.makeText(context, "$appLabel not installed — opening system share", Toast.LENGTH_SHORT).show()
+        val fallback = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         context.startActivity(Intent.createChooser(fallback, "Share Video"))
     }
 }
