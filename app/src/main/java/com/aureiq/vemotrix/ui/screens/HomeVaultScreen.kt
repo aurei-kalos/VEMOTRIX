@@ -38,7 +38,7 @@ fun HomeVaultScreen(
     onDuplicateProject: (VmxProject) -> Unit,
     onDeleteProject: (VmxProject) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Projects, 1 = Templates, 2 = Legal/About
+    var selectedTab by remember { mutableIntStateOf(0) }
     var showNewDialog by remember { mutableStateOf(false) }
     var logoTapCount by remember { mutableIntStateOf(0) }
     var showPinDialog by remember { mutableStateOf(false) }
@@ -50,7 +50,6 @@ fun HomeVaultScreen(
             .background(BackgroundPitch)
             .padding(16.dp)
     ) {
-        // Top Brand Header (Tap logo 7x on Legal/About tab to unlock Admin Creator Mode)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,7 +91,6 @@ fun HomeVaultScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Navigation Tabs
         TabRow(
             selectedTabIndex = selectedTab,
             containerColor = SurfaceDark,
@@ -128,8 +126,7 @@ fun HomeVaultScreen(
         }
     }
 
-    // New Project Dialog
-    if (showNewDialog) {
+if (showNewDialog) {
         var titleInput by remember { mutableStateOf("Viral Edit #${drafts.size + 1}") }
         var ratio by remember { mutableStateOf("9:16") }
 
@@ -173,7 +170,6 @@ fun HomeVaultScreen(
         )
     }
 
-    // Secret Admin PIN Dialog
     if (showPinDialog) {
         var pinInput by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf(false) }
@@ -214,7 +210,6 @@ fun HomeVaultScreen(
         )
     }
 
-    // Offline Legal Document Viewer
     legalSheetText?.let { (docTitle, docBody) ->
         AlertDialog(
             onDismissRequest = { legalSheetText = null },
@@ -246,3 +241,96 @@ private fun ProjectListSection(
                 .fillMaxSize()
                 .clip(RoundedCornerShape(16.dp))
                 .background(SurfaceDark)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(emptyMessage, color = MutedText, fontSize = 14.sp)
+        }
+    } else {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { it.id }) { project ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ElevatedCard)
+                        .border(1.dp, PrimaryElectricViolet.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .clickable { onOpen(project) }
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.MovieCreation, contentDescription = null, tint = GlowHighlight)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(project.title, color = PrimaryText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text("Aspect ${project.aspectRatio} • ${project.tracks.size} Tracks", color = MutedText, fontSize = 12.sp)
+                        }
+                    }
+                    Row {
+                        IconButton(onClick = { onDuplicate(project) }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", tint = GlowHighlight)
+                        }
+                        IconButton(onClick = { onDelete(project) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AccentNeonMagenta)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegalAndAboutSection(
+    isAdminUnlocked: Boolean,
+    onOpenTerms: () -> Unit,
+    onOpenPrivacy: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceDark)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = GlowHighlight)
+            Spacer(Modifier.width(8.dp))
+            Text("VEMOTRIX Offline Studio", color = PrimaryText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        }
+        Text(
+            "100% offline video & motion engine. Zero watermarks, zero cloud uploads, and zero tracking.",
+            color = MutedText,
+            fontSize = 13.sp
+        )
+        Button(
+            onClick = onOpenTerms,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = ElevatedCard)
+        ) {
+            Icon(Icons.Default.Gavel, contentDescription = null, tint = GlowHighlight)
+            Spacer(Modifier.width(8.dp))
+            Text("Read Terms of Use", color = PrimaryText)
+        }
+        Button(
+            onClick = onOpenPrivacy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = ElevatedCard)
+        ) {
+            Icon(Icons.Default.Shield, contentDescription = null, tint = AccentNeonMagenta)
+            Spacer(Modifier.width(8.dp))
+            Text("Read Privacy Policy", color = PrimaryText)
+        }
+        if (isAdminUnlocked) {
+            Text(
+                "Creator Admin Mode is active. Open any project to export .vmx templates.",
+                color = AccentNeonMagenta,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
