@@ -573,3 +573,24 @@ fun EditorStudioScreen(
                             Slider(
                                 value = adj.contrast,
                                 onValueChange = { v ->
+private fun shareFileToApp(context: Context, file: File, targetPackage: String?, appLabel: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val mime = if (file.extension.equals("m4a", ignoreCase = true)) "audio/*" else "video/mp4"
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (targetPackage != null) setPackage(targetPackage)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "Share via $appLabel"))
+    } catch (_: Exception) {
+        Toast.makeText(context, "$appLabel not installed — opening system share", Toast.LENGTH_SHORT).show()
+        val fallback = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(fallback, "Share Video"))
+    }
+}
