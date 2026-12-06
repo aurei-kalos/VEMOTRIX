@@ -2,14 +2,18 @@ name: Build VEMOTRIX Debug APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout Code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -24,8 +28,18 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload VEMOTRIX APK
+      - name: Rename APK for Direct Download
+        run: cp app/build/outputs/apk/debug/app-debug.apk VEMOTRIX-debug.apk
+
+      - name: Upload VEMOTRIX Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VEMOTRIX-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: VEMOTRIX-debug.apk
+
+      - name: Publish Direct APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: VEMOTRIX Latest Debug APK
+          files: VEMOTRIX-debug.apk
