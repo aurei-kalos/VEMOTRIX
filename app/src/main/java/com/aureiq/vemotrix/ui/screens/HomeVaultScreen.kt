@@ -38,7 +38,7 @@ fun HomeVaultScreen(
     onDuplicateProject: (VmxProject) -> Unit,
     onDeleteProject: (VmxProject) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Projects, 1 = Templates, 2 = Legal/About
     var showNewDialog by remember { mutableStateOf(false) }
     var logoTapCount by remember { mutableIntStateOf(0) }
     var showPinDialog by remember { mutableStateOf(false) }
@@ -50,6 +50,7 @@ fun HomeVaultScreen(
             .background(BackgroundPitch)
             .padding(16.dp)
     ) {
+        // Top Brand Header (Tap logo 7x to unlock Admin Creator Mode)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -91,6 +92,7 @@ fun HomeVaultScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        // Navigation Tabs
         TabRow(
             selectedTabIndex = selectedTab,
             containerColor = SurfaceDark,
@@ -125,8 +127,8 @@ fun HomeVaultScreen(
             )
         }
     }
-
-if (showNewDialog) {
+    // New Project Dialog
+    if (showNewDialog) {
         var titleInput by remember { mutableStateOf("Viral Edit #${drafts.size + 1}") }
         var ratio by remember { mutableStateOf("9:16") }
 
@@ -170,6 +172,7 @@ if (showNewDialog) {
         )
     }
 
+    // Secret Admin PIN Dialog
     if (showPinDialog) {
         var pinInput by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf(false) }
@@ -210,6 +213,7 @@ if (showNewDialog) {
         )
     }
 
+    // Offline Legal Document Viewer
     legalSheetText?.let { (docTitle, docBody) ->
         AlertDialog(
             onDismissRequest = { legalSheetText = null },
@@ -248,7 +252,7 @@ private fun ProjectListSection(
         }
     } else {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(items, key = { it.id }) { project ->
+            items(items, key = { it.projectId }) { project ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -265,7 +269,7 @@ private fun ProjectListSection(
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(project.title, color = PrimaryText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("Aspect ${project.aspectRatio} • ${project.tracks.size} Tracks", color = MutedText, fontSize = 12.sp)
+                            Text("Aspect ${project.aspectRatio} • ${project.mainTrackClips.size} Clips", color = MutedText, fontSize = 12.sp)
                         }
                     }
                     Row {
