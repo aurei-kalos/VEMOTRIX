@@ -218,8 +218,8 @@ fun EditorStudioScreen(
         statusBanner?.let { msg ->
             Text(text = msg, color = SuccessNeon, fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
         }
-
-        // 2. Real Live Video, Photo, 3D/2D Motion, Bone Rig & Doodle Stage
+                    
+   // 2. Real Live Video, Photo, 3D/2D Motion, Bone Rig & Doodle Stage
         VideoStagePreview(
             project = project,
             playbackMs = playbackMs,
@@ -232,7 +232,89 @@ fun EditorStudioScreen(
             activeDoodleBrush = doodleBrush,
             activeDoodleWidth = 8f,
             beatPulseIntensity = frameState.beatPulseIntensity,
-        // 4. Scrollable 9-Tool Studio Bar
+                    onAddDoodleStroke = { points ->
+                val newStroke = VmxDoodleLayer(
+                    doodleId = "ddl_${UUID.randomUUID().toString().take(6)}",
+                    brushStyle = doodleBrush,
+                    colorHex = doodleColorHex,
+                    startMs = 0L,
+                    endMs = project.durationMs,
+                    points = points
+                )
+                updateProject(project.copy(doodleLayers = project.doodleLayers + newStroke))
+                statusBanner = "2D Doodle Stroke Saved!"
+            }
+        )
+
+        // 3. Playhead Scrubber & Transport Controls
+        Slider(
+            value = playbackMs.toFloat(),
+            onValueChange = { playbackMs = it.toLong() },
+            valueRange = 0f..maxOf(1000f, project.durationMs.toFloat()),
+            colors = SliderDefaults.colors(thumbColor = AccentNeonMagenta, activeTrackColor = PrimaryElectricViolet),
+            modifier = Modifier.height(26.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { isPlaying = !isPlaying }) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        tint = GlowHighlight
+                    )
+                }
+                Text(
+                    text = "${String.format("%.1f", playbackMs / 1000.0)}s / ${String.format("%.1f", project.durationMs / 1000.0)}s",
+                    color = PrimaryText,
+                    fontSize = 11.sp
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    val target = selectedClip ?: return@IconButton
+                    if (playbackMs > target.startMs + 250L && playbackMs < target.endMs - 250L) {
+                        val leftHalf = target.copy(endMs = playbackMs)
+                        val rightHalf = target.copy(
+                            clipId = "clip_${UUID.randomUUID().toString().take(6)}",
+                            startMs = playbackMs
+                        )
+                        val newList = project.mainTrackClips.flatMap {
+                            if (it.clipId == target.clipId) listOf(leftHalf, rightHalf) else listOf(it)
+                        }
+                        updateProject(project.copy(mainTrackClips = newList))
+                        statusBanner = "Split clip at ${playbackMs}ms!"
+                    } else {
+                        statusBanner = "Move playhead inside clip to split"
+                    }
+                }) {
+                    Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = PrimaryText)
+                }
+
+                IconButton(onClick = { isMuted = !isMuted }) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Ghost Mute",
+                        tint = if (isMuted) AccentNeonMagenta else PrimaryText
+                    )
+                }
+
+                IconButton(onClick = { showSafeZone = !showSafeZone }) {
+                    Icon(
+                        imageVector = Icons.Default.GridOn,
+                        contentDescription = "Safe Zone",
+                        tint = if (showSafeZone) GlowHighlight else MutedText
+                    )
+                }
+            }
+        }
+
+            // 4. Scrollable 9-Tool Studio Bar
         val toolTabs = listOf(
             "Clips",
             "PiP",
