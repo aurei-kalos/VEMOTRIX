@@ -12,7 +12,9 @@ import com.aureiq.vemotrix.engine.VmxMotionTrigger
 import com.aureiq.vemotrix.engine.VmxProject
 import com.aureiq.vemotrix.storage.ProjectStorageVault
 import com.aureiq.vemotrix.ui.screens.EditorStudioScreen
+import com.aureiq.vemotrix.ui.screens.ExportScreen
 import com.aureiq.vemotrix.ui.screens.HomeVaultScreen
+import com.aureiq.vemotrix.ui.screens.ThumbnailStudioScreen
 import com.aureiq.vemotrix.ui.theme.VemotrixTheme
 
 class MainActivity : ComponentActivity() {
@@ -23,17 +25,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         vault = ProjectStorageVault(this)
 
-        // Seed 1 starter official .vmx template on first launch so users can test right away
         if (vault.listTemplates().isEmpty()) {
             vault.saveProject(createStarterTemplate())
         }
 
-        // Check if the user opened VEMOTRIX by tapping a .vmx or .vmxproj file
         val incomingProject = readIncomingProjectFromIntent(intent)
 
         setContent {
             VemotrixTheme {
                 var activeProject by remember { mutableStateOf(incomingProject) }
+                var activeSubScreen by remember { mutableStateOf("EDITOR") }
+                var thumbnailTimestampMs by remember { mutableLongStateOf(0L) }
+
                 var drafts by remember { mutableStateOf(vault.listDraftProjects()) }
                 var templates by remember { mutableStateOf(vault.listTemplates()) }
                 var isAdminUnlocked by remember { mutableStateOf(false) }
@@ -53,14 +56,17 @@ class MainActivity : ComponentActivity() {
                         onCreateNewProject = { title, ratio ->
                             val created = vault.createNewBlankProject(title, ratio)
                             refreshLists()
+                            activeSubScreen = "EDITOR"
                             activeProject = created
                         },
                         onOpenProject = { proj ->
+                            activeSubScreen = "EDITOR"
                             activeProject = proj
                         },
                         onDuplicateProject = { source ->
                             val cloned = vault.duplicateAsDraft(source)
                             refreshLists()
+                            activeSubScreen = "EDITOR"
                             activeProject = cloned
                         },
                         onDeleteProject = { target ->
@@ -69,22 +75,43 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 } else {
-                    EditorStudioScreen(
-                        initialProject = currentEdit,
-                        isAdminUnlocked = isAdminUnlocked,
-                        onAutoSaveProject = { updated ->
-                            vault.saveProject(updated)
-                            refreshLists()
-                        },
-                        onExportOfficialVmx = { officialTemplate ->
-                            vault.saveProject(officialTemplate)
-                            refreshLists()
-                        },
-                        onBackToHome = {
-                            refreshLists()
-                            activeProject = null
-                        }
-                    )
+                    when (activeSubScreen) {
+                        "EXPORT" -> ExportScreen(
+                            project = currentEdit,
+                            onBackToEditor = { activeSubScreen = "EDITOR" }
+                        )
+                        "THUMBNAIL" -> ThumbnailStudioScreen(
+                            project = currentEdit,
+                            currentTimestampMs = thumbnailTimestampMs,
+                            onBackToEditor = { activeSubScreen = "EDITOR" }
+                        )
+                        else -> EditorStudioScreen(
+                            initialProject = currentEdit,
+                            isAdminUnlocked = isAdminUnlocked,
+                            onAutoSaveProject = { updated ->
+                                activeProject = updated
+                                vault.saveProject(updated)
+                                refreshLists()
+                            },
+                            onExportOfficialVmx = { officialTemplate ->
+                                vault.saveProject(officialTemplate)
+                                refreshLists()
+                            },
+                            onOpenExportStudio = { updated ->
+                                activeProject = updated
+                                activeSubScreen = "EXPORT"
+                            },
+                            onOpenThumbnailStudio = { updated, ts ->
+                                activeProject = updated
+                                thumbnailTimestampMs = ts
+                                activeSubScreen = "THUMBNAIL"
+                            },
+                            onBackToHome = {
+                                refreshLists()
+                                activeProject = null
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -113,13 +140,15 @@ class MainActivity : ComponentActivity() {
             mainTrackClips = listOf(
                 VmxMediaClip(
                     clipId = "slot_1_drop",
+                    stockBackdropId = "stock_cyber_grid",
                     startMs = 0L,
                     endMs = 2000L,
-                    motionIn = VmxMotionTrigger("in_spin_360", 450L, "cubic_out"),
+                    motionIn = VmxMotionTrigger("in_spin_360_cw", 450L, "cubic_out"),
                     motionLoop = VmxMotionLoop("loop_heartbeat_8", 0.75f, true)
                 ),
                 VmxMediaClip(
                     clipId = "slot_2_whip",
+                    stockBackdropId = "stock_magenta_plasma",
                     startMs = 2000L,
                     endMs = 4000L,
                     motionIn = VmxMotionTrigger("in_whip_left", 300L, "expo_out")
