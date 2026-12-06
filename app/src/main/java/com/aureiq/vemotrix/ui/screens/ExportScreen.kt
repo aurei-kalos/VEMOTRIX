@@ -251,3 +251,6 @@ fun ExportScreen(
             )
 
             exportedFile?.let { file ->
+        context.startActivity(Intent.createChooser(fallback, "Share Video"))
+    }
+}
