@@ -790,5 +790,107 @@ fun EditorStudioScreen(
                             Slider(
                                 value = adj.contrast,
                                 onValueChange = { v ->
-                       
+                                                           val updated = project.mainTrackClips.map {
+                                        if (it.clipId == selectedClip.clipId) it.copy(colorAdjust = adj.copy(contrast = v)) else it
+                                    }
+                                    updateProject(project.copy(mainTrackClips = updated))
+                                },
+                                valueRange = 0.6f..1.6f,
+                                modifier = Modifier.height(22.dp)
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    val nextBorder = if (selectedClip.borderWidth > 0f) 0f else 4f
+                                    val updated = project.mainTrackClips.map {
+                                        if (it.clipId == selectedClip.clipId) it.copy(borderWidth = nextBorder) else it
+                                    }
+                                    updateProject(project.copy(mainTrackClips = updated))
+                                    statusBanner = "Toggled Neon Clip Border"
+                                }) {
+                                    Text("Toggle Clip Border", color = GlowHighlight, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // TAB 7: 2D DOODLE BRUSHES & OFFLINE STOCK BACKDROPS
+                7 -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Drag finger on stage above to draw 2D Neon Doodle!", color = AccentNeonMagenta, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("NEON_PLASMA", "SOLID").forEach { br ->
+                                FilterChip(
+                                    selected = doodleBrush == br,
+                                    onClick = { doodleBrush = br },
+                                    label = { Text(br.replace("_", " "), fontSize = 10.sp) }
+                                )
+                            }
+                            OutlinedButton(onClick = {
+                                updateProject(project.copy(doodleLayers = emptyList()))
+                                statusBanner = "Cleared Doodles"
+                            }) {
+                                Text("Clear", color = MutedText, fontSize = 10.sp)
+                            }
+                        }
+
+                        Text("Add Built-in Offline Stock Backdrop:", color = MutedText, fontSize = 11.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(ProceduralAssetRegistry.stockBackdrops) { stock ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        val start = project.mainTrackClips.maxOfOrNull { it.endMs } ?: 0L
+                                        val stockClip = VmxMediaClip(
+                                            clipId = "stock_${UUID.randomUUID().toString().take(5)}",
+                                            stockBackdropId = stock.id,
+                                            startMs = start,
+                                            endMs = start + 4000L
+                                        )
+                                        updateProject(
+                                            project.copy(
+                                                durationMs = maxOf(project.durationMs, start + 4000L),
+                                                mainTrackClips = project.mainTrackClips + stockClip
+                                            )
+                                        )
+                                        selectedClipId = stockClip.clipId
+                                        statusBanner = "Added Stock: ${stock.name}"
+                                    },
+                                    label = { Text(stock.name, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // TAB 8: AUDIO & BEAT-DNA CUSTOM SONG AUTO-SYNC
+                8 -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Current Audio: ${project.audio.customAudioName ?: "Official Template Beat (${project.audio.bpm} BPM)"}",
+                            color = PrimaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Button(
+                            onClick = { customAudioPicker.launch(arrayOf("audio/*")) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentNeonMagenta)
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import My Song & Sync Template Motions", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "Beat-DNA scans your imported song and locks all template cuts & motions to your song's rhythm while keeping the exact template style!",
+                            color = MutedText,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
                             
