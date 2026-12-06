@@ -406,11 +406,146 @@ fun EditorStudioScreen(
                 // TAB 2: 3,000+ LIVE MOTIONS (1,000 In + 1,000 Out + 500 Loop + 500 Transitions)
                 2 -> {
                     var motionCat by remember { mutableStateOf("IN") }
-                    val filteredMotions = remember(motionCat) {
+                                        val filteredMotions = remember(motionCat) {
                         ProceduralAssetRegistry.allMotions.filter { it.category == motionCat }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // TAB 5: TEXT PRO STUDIO (Edit Text, 500 Fonts, 220 Colors, Borders, 1000+ Animations & Offline TTS)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("IN" to "In (1000)", "OUT" to "Out (1000)", "LOOP" to "Loop (500)", "TRANSITION" to "Trans (500)").forEach { (cat, label) ->
+                                FilterChip(
+                                    selected = motionCat == cat,
+                                    onClick = { motionCat = cat },
+                                    label = { Text(label, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(filteredMotions.take(120), key = { it.id }) { motion ->
+                                FilterChip(
+                                    selected = selectedClip?.motionIn?.presetId == motion.id || selectedClip?.motionLoop?.presetId == motion.id,
+                                    onClick = {
+                                        val target = selectedClip ?: return@FilterChip
+                                        val updatedClips = project.mainTrackClips.map { clip ->
+                                            if (clip.clipId == target.clipId) {
+                                                when (motion.category) {
+                                                    "IN" -> clip.copy(motionIn = VmxMotionTrigger(motion.id, motion.defaultDurationMs, "cubic_out"))
+                                                    "OUT" -> clip.copy(motionOut = VmxMotionTrigger(motion.id, motion.defaultDurationMs, "cubic_in"))
+                                                    "LOOP" -> clip.copy(motionLoop = VmxMotionLoop(motion.id, motion.intensity, true))
+                                                    else -> clip.copy(transitionNext = VmxTransition(motion.id, motion.defaultDurationMs))
+                                                }
+                                            } else clip
+                                        }
+                                        updateProject(project.copy(mainTrackClips = updatedClips))
+                                        playbackMs = target.startMs
+                                        isPlaying = true
+                                        statusBanner = "Live Previewing: ${motion.name}!"
+                                    },
+                                    label = { Text(motion.name, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // TAB 3: 2D SKELETAL BONE RIGGING & BODY ANIMATOR
+                3 -> {
+                    val activeRig = project.boneRigs.firstOrNull()
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val newRig = VmxBoneRigLayer(
+                                        rigId = "rig_${UUID.randomUUID().toString().take(5)}",
+                                        presetCycle = "DANCE_BOUNCE",
+                                        startMs = 0L,
+                                        endMs = project.durationMs
+                                    )
+                                    updateProject(project.copy(boneRigs = project.boneRigs + newRig))
+                                    isPlaying = true
+                                    statusBanner = "Added 2D Skeletal Body Rig!"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryElectricViolet)
+                            ) {
+                                Text("+ Add Character Rig", fontSize = 12.sp)
+                            }
+                            if (activeRig != null) {
+                                OutlinedButton(onClick = {
+                                    updateProject(project.copy(boneRigs = emptyList()))
+                                    statusBanner = "Removed Bone Rig"
+                                }) {
+                                    Text("Clear Rigs", color = AccentNeonMagenta, fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        if (activeRig != null) {
+                            Text("Body Motion Cycle:", color = MutedText, fontSize = 11.sp)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(listOf("DANCE_BOUNCE", "WALK_CYCLE", "WAVE_HELLO", "IDLE_BREATHE", "HEAD_NOD", "KICK_FLIP")) { cycle ->
+                                    FilterChip(
+                                        selected = activeRig.presetCycle == cycle,
+                                        onClick = {
+                                            val updatedRigs = project.boneRigs.map { it.copy(presetCycle = cycle) }
+                                            updateProject(project.copy(boneRigs = updatedRigs))
+                                            isPlaying = true
+                                            statusBanner = "Rig Action: $cycle"
+                                        },
+                                        label = { Text(cycle.replace("_", " "), fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // TAB 4: 3D PERSPECTIVE CAMERA & KEYFRAME GRAPH
+                4 -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("3D Perspective & Keyframes at ${playbackMs}ms", color = MutedText, fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = {
+                                    val target = selectedClip ?: return@Button
+                                    val localT = (playbackMs - target.startMs).coerceAtLeast(0L)
+                                    val kf = VmxKeyframe(
+                                        timeMs = localT,
+                                        scale = 1.25f,
+                                        rotationY = 22f,
+                                        rotationX = 10f,
+                                        easing = "BOUNCE"
+                                    )
+                                    val updated = project.mainTrackClips.map {
+                                        if (it.clipId == target.clipId) it.copy(keyframes = it.keyframes + kf) else it
+                                    }
+                                    updateProject(project.copy(mainTrackClips = updated))
+                                    statusBanner = "Added 3D Keyframe at ${localT}ms!"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentNeonMagenta)
+                            ) {
+                                Text("+ Add 3D Keyframe", fontSize = 11.sp)
+                            }
+                            if (selectedClip != null) {
+                                OutlinedButton(onClick = {
+                                    val updated = project.mainTrackClips.map {
+                                        if (it.clipId == selectedClip.clipId) {
+                                            it.copy(rotationY = (it.rotationY + 25f) % 360f, rotationX = 12f)
+                                        } else it
+                                    }
+                                    updateProject(project.copy(mainTrackClips = updated))
+                                    statusBanner = "Tilted 3D Plane!"
+                                }) {
+                                    Text("3D Tilt Plane", color = GlowHighlight, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Keyframes on Clip: ${selectedClip?.keyframes?.size ?: 0}",
+                            color = PrimaryText,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                     // TAB 5: TEXT PRO STUDIO (Edit Text, 500 Fonts, 220 Colors, Borders, 1000+ Animations & Offline TTS)
                 5 -> {
                     val activeText = project.textLayers.find { it.textId == selectedTextId }
                         ?: project.textLayers.firstOrNull()
@@ -573,24 +708,5 @@ fun EditorStudioScreen(
                             Slider(
                                 value = adj.contrast,
                                 onValueChange = { v ->
-private fun shareFileToApp(context: Context, file: File, targetPackage: String?, appLabel: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    val mime = if (file.extension.equals("m4a", ignoreCase = true)) "audio/*" else "video/mp4"
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = mime
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        if (targetPackage != null) setPackage(targetPackage)
-    }
-    try {
-        context.startActivity(Intent.createChooser(intent, "Share via $appLabel"))
-    } catch (_: Exception) {
-        Toast.makeText(context, "$appLabel not installed — opening system share", Toast.LENGTH_SHORT).show()
-        val fallback = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(fallback, "Share Video"))
-    }
-}
+                       
+                            
